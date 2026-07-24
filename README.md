@@ -90,13 +90,19 @@ gam_pred <- predict(gam_fit, newdata = gam_grid, se.fit = TRUE)
 
 ### NHANES 心代谢指标剖面示例
 
-在 [`example/nhanes-lpa/`](example/nhanes-lpa/) 中，独立子 agent 使用 NHANES 2017–2018 成人 BMI、腰围和平均收缩压识别经验性心代谢剖面。5,265 名 MEC 成人中有 4,754 名完整病例，候选模型最终选择 `G=4, EEE`；最小类别占 5.5%，平均最大后验概率为 0.856。该结果是未加权、样本内的探索性分析，不代表全国估计或临床亚型。完整过程见 [`nhanes_lpa_report.Rmd`](example/nhanes-lpa/analysis/nhanes_lpa_report.Rmd) 和 [`nhanes_lpa_report.html`](example/nhanes-lpa/results/nhanes_lpa_report.html)。
+在 [`example/nhanes-lpa/`](example/nhanes-lpa/) 中，独立子 agent 使用 NHANES 2017–2018 成人 BMI、腰围和平均收缩压识别经验性心代谢剖面，并用未参与建模的 HbA1c、总胆固醇和 HDL-C 做外部验证。分析比较 `G=1–6` 与 `EEI/VVI/EEE/VVV`，最终选择 `G=2, VVV`；同时报告分类不确定性、50 次 Bootstrap 稳定性和 NHANES 权重敏感性描述。该结果仍是未加权、样本内的探索性分析，不代表全国估计或临床亚型。完整过程见 [`nhanes_lpa_report.Rmd`](example/nhanes-lpa/analysis/nhanes_lpa_report.Rmd) 和 [`nhanes_lpa_report.html`](example/nhanes-lpa/results/nhanes_lpa_report.html)。
 
 ![候选模型比较](example/nhanes-lpa/figures/nhanes_lpa_model_selection.png)
 
 ![标准化潜在剖面](example/nhanes-lpa/figures/nhanes_lpa_profile.png)
 
 ![类别规模与分类结果](example/nhanes-lpa/figures/nhanes_lpa_class_sizes.png)
+
+![平均后验概率矩阵](example/nhanes-lpa/figures/nhanes_lpa_posterior_heatmap.png)
+
+![外部实验室指标验证](example/nhanes-lpa/figures/nhanes_lpa_external_validation.png)
+
+![Bootstrap 稳定性](example/nhanes-lpa/figures/nhanes_lpa_bootstrap_stability.png)
 
 ## Install
 

@@ -1,6 +1,6 @@
 Seed: 20260716
 Input XPT files found: BMX_J.XPT, BPX_J.XPT, DEMO_J.XPT, GHB_J.XPT, HDL_J.XPT, TCHOL_J.XPT
-Selected model: G=4 EEE
+Selected model: G=2 VVV
 Analysis N: 4754
 R version 4.2.0 (2022-04-22)
 Platform: aarch64-apple-darwin20 (64-bit)

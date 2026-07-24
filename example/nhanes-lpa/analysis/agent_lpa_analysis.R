@@ -68,11 +68,46 @@ indicator_labels <- c(
   SBP_MEAN = "Mean systolic blood pressure"
 )
 indicator_units <- c(BMXBMI = "kg/m^2", BMXWAIST = "cm", SBP_MEAN = "mmHg")
+external_indicators <- c("LBXGH", "LBXTC", "LBDHDD")
+external_labels <- c(
+  LBXGH = "HbA1c",
+  LBXTC = "Total cholesterol",
+  LBDHDD = "HDL cholesterol"
+)
+external_units <- c(LBXGH = "%", LBXTC = "mg/dL", LBDHDD = "mg/dL")
 
-# The six local XPT files include additional laboratory files. This minimal
-# task only needs demographics, examination body measures, and blood pressure.
+weighted_mean <- function(x, w) {
+  keep <- is.finite(x) & is.finite(w) & w > 0
+  if (!any(keep)) return(NA_real_)
+  sum(x[keep] * w[keep]) / sum(w[keep])
+}
+
+weighted_proportion <- function(x, w) {
+  keep <- !is.na(x) & is.finite(w) & w > 0
+  if (!any(keep)) return(NA_real_)
+  sum(w[keep] * x[keep]) / sum(w[keep])
+}
+
+all_permutations <- function(x) {
+  if (length(x) == 1L) return(list(x))
+  unlist(lapply(seq_along(x), function(i) {
+    lapply(all_permutations(x[-i]), function(rest) c(x[i], rest))
+  }), recursive = FALSE)
+}
+
+match_profile_means <- function(reference, candidate) {
+  permutations <- all_permutations(seq_len(nrow(reference)))
+  distances <- vapply(permutations, function(p) {
+    sum((reference - candidate[p, , drop = FALSE])^2)
+  }, numeric(1))
+  best <- permutations[[which.min(distances)]]
+  list(mapping = best, distance = min(distances))
+}
+
+# The local XPT files include the three LPA indicators and three laboratory
+# variables reserved for external validation.
 raw_files <- sort(list.files(raw_dir, pattern = "[.]XPT$", full.names = FALSE))
-needed_files <- c("DEMO_J.XPT", "BMX_J.XPT", "BPX_J.XPT")
+needed_files <- c("DEMO_J.XPT", "BMX_J.XPT", "BPX_J.XPT", "GHB_J.XPT", "TCHOL_J.XPT", "HDL_J.XPT")
 if (!all(needed_files %in% raw_files)) {
   stop("Expected local files are missing: ", paste(setdiff(needed_files, raw_files), collapse = ", "))
 }
@@ -83,8 +118,11 @@ demo <- read_selected_xpt(
 )
 bmx <- read_selected_xpt("BMX_J.XPT", c("SEQN", "BMXBMI", "BMXWAIST"))
 bpx <- read_selected_xpt("BPX_J.XPT", c("SEQN", paste0("BPXSY", 1:4)))
+ghb <- read_selected_xpt("GHB_J.XPT", c("SEQN", "LBXGH"))
+tchol <- read_selected_xpt("TCHOL_J.XPT", c("SEQN", "LBXTC"))
+hdl <- read_selected_xpt("HDL_J.XPT", c("SEQN", "LBDHDD"))
 
-if (anyDuplicated(demo$SEQN) || anyDuplicated(bmx$SEQN) || anyDuplicated(bpx$SEQN)) {
+if (any(vapply(list(demo, bmx, bpx, ghb, tchol, hdl), function(x) anyDuplicated(x$SEQN) > 0, logical(1)))) {
   stop("SEQN is not unique in at least one input file")
 }
 
@@ -97,6 +135,11 @@ dat <- Reduce(
   function(x, y) merge(x, y, by = "SEQN", all = FALSE, sort = FALSE),
   list(demo, bmx, bpx[, c("SEQN", "SBP_MEAN", "SBP_N_READINGS")])
 )
+external_data <- Reduce(
+  function(x, y) merge(x, y, by = "SEQN", all = TRUE, sort = FALSE),
+  list(ghb, tchol, hdl)
+)
+dat <- merge(dat, external_data, by = "SEQN", all.x = TRUE, sort = FALSE)
 
 # Adult MEC-examined participants are used because BMI, waist, and BP are
 # examination measurements. Complete cases are required by ordinary Mclust.
@@ -128,7 +171,7 @@ colnames(z_values) <- paste0("z_", indicators)
 
 analysis_data <- cbind(
   complete[, c("SEQN", "RIDAGEYR", "RIDSTATR", "WTMEC2YR", "SDMVPSU", "SDMVSTRA",
-               "SBP_N_READINGS", indicators)],
+               "SBP_N_READINGS", indicators, external_indicators)],
   as.data.frame(z_values)
 )
 write_csv(analysis_data, file.path(derived_dir, "analysis_data.csv"))
@@ -136,12 +179,12 @@ write_csv(analysis_data, file.path(derived_dir, "analysis_data.csv"))
 # mclust is fit to standardized continuous indicators. WTMEC2YR, SDMVPSU,
 # and SDMVSTRA are retained for future survey-aware sensitivity analyses, but
 # ordinary Mclust() does not use the NHANES complex sampling design.
-model_names <- c("EEI", "VVI", "EEE")
+model_names <- c("EEI", "VVI", "EEE", "VVV")
 candidate_fits <- list()
 candidate_rows <- list()
 
 for (model_name in model_names) {
-  for (g in 1:4) {
+  for (g in 1:6) {
     key <- paste(g, model_name, sep = "_")
     set.seed(seed + g + 100L * match(model_name, model_names))
     fit <- tryCatch(
@@ -224,9 +267,14 @@ posterior_classification <- data.frame(
 write_csv(posterior_classification, file.path(results_dir, "posterior_classification.csv"))
 
 average_posterior <- do.call(rbind, lapply(seq_len(G), function(k) {
-  data.frame(assigned_class = k, n_assigned = sum(classification == k),
-             as.list(colMeans(posterior[classification == k, , drop = FALSE])))
+  data.frame(
+    assigned_class = k,
+    n_assigned = sum(classification == k),
+    posterior_class = seq_len(G),
+    mean_probability = colMeans(posterior[classification == k, , drop = FALSE])
+  )
 }))
+write_csv(average_posterior, file.path(results_dir, "average_posterior.csv"))
 
 class_n <- tabulate(classification, nbins = G)
 profile_z <- do.call(rbind, lapply(seq_len(G), function(k) {
@@ -257,6 +305,143 @@ profile_means <- do.call(rbind, lapply(seq_len(G), function(k) {
   )
 }))
 write_csv(profile_means, file.path(results_dir, "profile_means_original_scale.csv"))
+
+weighted_profile_sizes <- data.frame(
+  profile = seq_len(G),
+  label = profile_names,
+  n_hard_class = class_n,
+  unweighted_proportion = class_n / nrow(complete),
+  weighted_proportion = vapply(seq_len(G), function(k) {
+    weighted_proportion(as.numeric(classification == k), complete$WTMEC2YR)
+  }, numeric(1))
+)
+write_csv(weighted_profile_sizes, file.path(results_dir, "weighted_profile_sizes.csv"))
+
+external_validation <- do.call(rbind, lapply(seq_len(G), function(k) {
+  do.call(rbind, lapply(external_indicators, function(v) {
+    x <- as.numeric(complete[[v]][classification == k])
+    w <- as.numeric(complete$WTMEC2YR[classification == k])
+    observed <- is.finite(x)
+    x_observed <- x[observed]
+    w_observed <- w[observed]
+    n_observed <- length(x_observed)
+    mean_value <- if (n_observed) mean(x_observed) else NA_real_
+    sd_value <- if (n_observed > 1) sd(x_observed) else NA_real_
+    se_value <- if (n_observed > 1) sd_value / sqrt(n_observed) else NA_real_
+    data.frame(
+      profile = k,
+      label = profile_names[k],
+      indicator = v,
+      indicator_label = unname(external_labels[v]),
+      unit = unname(external_units[v]),
+      n_observed = n_observed,
+      mean = mean_value,
+      sd = sd_value,
+      se = se_value,
+      lower_95 = mean_value - 1.96 * se_value,
+      upper_95 = mean_value + 1.96 * se_value,
+      weighted_mean = weighted_mean(x_observed, w_observed),
+      weighted_n = sum(w_observed[is.finite(w_observed) & w_observed > 0]),
+      stringsAsFactors = FALSE
+    )
+  }))
+}))
+external_centers <- vapply(external_indicators, function(v) {
+  mean(as.numeric(complete[[v]]), na.rm = TRUE)
+}, numeric(1))
+external_scales <- vapply(external_indicators, function(v) {
+  sd(as.numeric(complete[[v]]), na.rm = TRUE)
+}, numeric(1))
+external_validation$z_mean <- (external_validation$mean -
+  external_centers[external_validation$indicator]) /
+  external_scales[external_validation$indicator]
+external_validation$z_lower_95 <- (external_validation$lower_95 -
+  external_centers[external_validation$indicator]) /
+  external_scales[external_validation$indicator]
+external_validation$z_upper_95 <- (external_validation$upper_95 -
+  external_centers[external_validation$indicator]) /
+  external_scales[external_validation$indicator]
+write_csv(external_validation, file.path(results_dir, "external_validation.csv"))
+
+bootstrap_reps <- suppressWarnings(as.integer(Sys.getenv("LPA_BOOTSTRAP_REPS", "50")))
+if (!is.finite(bootstrap_reps) || bootstrap_reps < 10) bootstrap_reps <- 50L
+bootstrap_rows <- vector("list", bootstrap_reps)
+for (b in seq_len(bootstrap_reps)) {
+  bootstrap_index <- sample.int(nrow(z_values), replace = TRUE)
+  bootstrap_fit <- tryCatch(
+    mclust::Mclust(
+      z_values[bootstrap_index, , drop = FALSE],
+      G = G,
+      modelNames = selected_row$model,
+      verbose = FALSE
+    ),
+    error = function(e) NULL
+  )
+  if (is.null(bootstrap_fit) || is.null(bootstrap_fit$classification)) {
+    bootstrap_rows[[b]] <- data.frame(
+      replicate = b, success = FALSE, reference_class = seq_len(G),
+      bootstrap_class = NA_integer_, class_proportion = NA_real_,
+      profile_distance = NA_real_
+    )
+    next
+  }
+  bootstrap_classification <- as.integer(bootstrap_fit$classification)
+  bootstrap_counts <- tabulate(bootstrap_classification, nbins = G)
+  if (any(bootstrap_counts == 0L)) {
+    bootstrap_rows[[b]] <- data.frame(
+      replicate = b, success = FALSE, reference_class = seq_len(G),
+      bootstrap_class = NA_integer_, class_proportion = NA_real_,
+      profile_distance = NA_real_
+    )
+    next
+  }
+  bootstrap_means <- do.call(rbind, lapply(seq_len(G), function(k) {
+    colMeans(z_values[bootstrap_index, , drop = FALSE][
+      bootstrap_classification == k, , drop = FALSE
+    ])
+  }))
+  bootstrap_props <- bootstrap_counts / length(bootstrap_classification)
+  matched <- match_profile_means(profile_z, bootstrap_means)
+  matched_means <- bootstrap_means[matched$mapping, , drop = FALSE]
+  bootstrap_rows[[b]] <- data.frame(
+    replicate = b,
+    success = TRUE,
+    reference_class = seq_len(G),
+    bootstrap_class = matched$mapping,
+    class_proportion = bootstrap_props[matched$mapping],
+    profile_distance = sqrt(rowSums((profile_z - matched_means)^2))
+  )
+}
+bootstrap_results <- do.call(rbind, bootstrap_rows)
+write_csv(bootstrap_results, file.path(results_dir, "bootstrap_stability.csv"))
+bootstrap_success <- bootstrap_results[bootstrap_results$success, , drop = FALSE]
+if (nrow(bootstrap_success)) {
+  bootstrap_summary <- do.call(rbind, lapply(seq_len(G), function(k) {
+    x <- bootstrap_success$class_proportion[bootstrap_success$reference_class == k]
+    d <- bootstrap_success$profile_distance[bootstrap_success$reference_class == k]
+    data.frame(
+      profile = k,
+      label = profile_names[k],
+      successful_replicates = length(x),
+      mean_proportion = mean(x),
+      lower_95_proportion = quantile(x, 0.025, names = FALSE),
+      upper_95_proportion = quantile(x, 0.975, names = FALSE),
+      median_profile_distance = median(d),
+      upper_95_profile_distance = quantile(d, 0.975, names = FALSE)
+    )
+  }))
+} else {
+  bootstrap_summary <- data.frame(
+    profile = seq_len(G), label = profile_names,
+    successful_replicates = 0L, mean_proportion = NA_real_,
+    lower_95_proportion = NA_real_, upper_95_proportion = NA_real_,
+    median_profile_distance = NA_real_, upper_95_profile_distance = NA_real_
+  )
+}
+write_csv(bootstrap_summary, file.path(results_dir, "bootstrap_summary.csv"))
+bootstrap_successful_reps <- sum(
+  bootstrap_results$success & bootstrap_results$reference_class == 1L
+)
 
 plot_data <- do.call(rbind, lapply(seq_len(G), function(k) {
   data.frame(profile = profile_names[k], indicator = indicators, z_mean = profile_z[k, ])
@@ -320,6 +505,85 @@ class_plot <- ggplot(class_plot_data, aes(x = label, y = proportion, fill = labe
 ggplot2::ggsave(file.path(figures_dir, "nhanes_lpa_class_sizes.png"), class_plot,
                 width = 8.2, height = 5.0, dpi = 300)
 
+posterior_plot_data <- average_posterior
+posterior_plot_data$assigned_label <- profile_names[posterior_plot_data$assigned_class]
+posterior_plot_data$posterior_label <- paste0("Profile ", posterior_plot_data$posterior_class)
+posterior_plot <- ggplot(
+  posterior_plot_data,
+  aes(x = posterior_label, y = assigned_label, fill = mean_probability)
+) +
+  geom_tile(color = "white", linewidth = 0.4) +
+  geom_text(aes(label = sprintf("%.2f", mean_probability)), size = 3.5) +
+  scale_fill_gradient(low = "#f4f1de", high = "#1f77b4", limits = c(0, 1)) +
+  labs(
+    title = "Average posterior probability matrix",
+    subtitle = "Rows are hard-assigned profiles; diagonal cells should be highest",
+    x = "Posterior profile", y = "Hard-assigned profile", fill = "Mean probability"
+  ) +
+  theme_minimal(base_size = 11)
+ggplot2::ggsave(file.path(figures_dir, "nhanes_lpa_posterior_heatmap.png"), posterior_plot,
+                width = 7.2, height = 5.2, dpi = 300)
+
+external_plot <- ggplot(
+  external_validation,
+  aes(
+    x = indicator_label, y = z_mean, color = label,
+    ymin = z_lower_95, ymax = z_upper_95, group = label
+  )
+) +
+  geom_hline(yintercept = 0, linetype = 2, color = "grey60") +
+  geom_pointrange(position = position_dodge(width = 0.45)) +
+  labs(
+    title = "External validation using unused laboratory indicators",
+    subtitle = "Hard-class means standardized across observed laboratory values; 95% CI is descriptive",
+    x = NULL, y = "Standardized mean", color = "LPA profile"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1), legend.position = "bottom")
+ggplot2::ggsave(file.path(figures_dir, "nhanes_lpa_external_validation.png"), external_plot,
+                width = 8.2, height = 5.2, dpi = 300)
+
+weighted_sizes_long <- rbind(
+  data.frame(profile = weighted_profile_sizes$label, estimate = weighted_profile_sizes$unweighted_proportion,
+             method = "Unweighted hard classification"),
+  data.frame(profile = weighted_profile_sizes$label, estimate = weighted_profile_sizes$weighted_proportion,
+             method = "WTMEC2YR sensitivity description")
+)
+weighted_sizes_long$profile <- factor(weighted_sizes_long$profile, levels = profile_names)
+weighted_plot <- ggplot(weighted_sizes_long, aes(profile, estimate, fill = method)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.68) +
+  scale_y_continuous(labels = function(x) paste0(round(100 * x), "%")) +
+  labs(
+    title = "Profile proportions: unweighted versus weight sensitivity",
+    subtitle = "Weights are used only for descriptive sensitivity after hard classification",
+    x = NULL, y = "Proportion", fill = "Summary"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 18, hjust = 1), legend.position = "bottom")
+ggplot2::ggsave(file.path(figures_dir, "nhanes_lpa_weight_sensitivity.png"), weighted_plot,
+                width = 8.2, height = 5.2, dpi = 300)
+
+if (nrow(bootstrap_success)) {
+  bootstrap_plot <- ggplot(
+    bootstrap_summary,
+    aes(x = label, y = mean_proportion, ymin = lower_95_proportion,
+        ymax = upper_95_proportion)
+  ) +
+    geom_pointrange(color = "#2c7fb8") +
+    geom_point(data = weighted_profile_sizes, aes(x = label, y = unweighted_proportion),
+               inherit.aes = FALSE, color = "#d95f0e", size = 2.4) +
+    scale_y_continuous(labels = function(x) paste0(round(100 * x), "%")) +
+    labs(
+      title = "Bootstrap stability of profile proportions",
+      subtitle = paste0("Successful replicates: ", unique(bootstrap_summary$successful_replicates), "; orange points show observed proportions"),
+      x = NULL, y = "Profile proportion"
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(axis.text.x = element_text(angle = 18, hjust = 1))
+  ggplot2::ggsave(file.path(figures_dir, "nhanes_lpa_bootstrap_stability.png"), bootstrap_plot,
+                  width = 8.2, height = 5.2, dpi = 300)
+}
+
 session_lines <- c(
   paste0("Seed: ", seed),
   paste0("Input XPT files found: ", paste(raw_files, collapse = ", ")),
@@ -357,7 +621,7 @@ report <- c(
   "",
   "## Standardization and model selection",
   "",
-  "The three indicators were standardized using the complete-case mean and SD. The derived file keeps the original-scale variables, z-score variables, MEC weight (WTMEC2YR), PSU (SDMVPSU), and strata (SDMVSTRA). Candidate models were G=1–4 with `EEI`, `VVI`, and `EEE` covariance structures. `mclust` BIC/AIC/SABIC/ICL were calculated with the larger BIC/ICL values indicating better relative fit.",
+  "The three LPA indicators were standardized using the complete-case mean and SD. The derived file also keeps HbA1c, total cholesterol, HDL cholesterol, MEC weight (WTMEC2YR), PSU (SDMVPSU), and strata (SDMVSTRA). Candidate models were G=1–6 with `EEI`, `VVI`, `EEE`, and `VVV` covariance structures. `mclust` BIC/AIC/SABIC/ICL were calculated with the larger BIC/ICL values indicating better relative fit.",
   "",
   "For a non-singleton candidate to be considered eligible, the minimum class proportion had to be at least 5%, mean maximum posterior probability at least 0.80, and the proportion with maximum posterior below 0.70 no more than 20%. The selected model was the eligible candidate with the largest BIC; ICL and classification diagnostics are retained for joint interpretation.",
   "",
@@ -385,17 +649,31 @@ report <- c(
   "",
   paste0("The accompanying figure plots standardized profile means. For orientation, Profile 1 has: ", selected_profile_text, "."),
   "",
+  "## External validation and survey-weight sensitivity",
+  "",
+  "HbA1c, total cholesterol, and HDL cholesterol were not used to define the LPA profiles. Their hard-class summaries provide exploratory external validation; weighted means and weighted class proportions are descriptive sensitivity summaries only, because ordinary `mclust` did not incorporate the NHANES complex survey design.",
+  "",
+  format_md(external_validation[, c("profile", "label", "indicator_label", "unit", "n_observed", "mean", "lower_95", "upper_95", "weighted_mean")], 3),
+  "",
+  format_md(weighted_profile_sizes, 3),
+  "",
+  "## Bootstrap stability",
+  "",
+  paste0("The final model was refit on ", bootstrap_reps, " bootstrap samples. ", bootstrap_successful_reps, " replicates produced a complete matched solution. Profile labels were aligned to the original solution by minimizing squared distances between standardized profile means."),
+  "",
+  format_md(bootstrap_summary, 3),
+  "",
   "## Limitations",
   "",
   "- Complete-case analysis can change the target population and may be biased if missingness is informative.",
-  "- Ordinary `mclust::Mclust()` does not use NHANES WTMEC2YR, SDMVPSU, or SDMVSTRA. This is an unweighted, sample-internal exploratory LPA, not a nationally representative estimate; a formal study needs a survey-aware or sensitivity-analysis strategy.",
+  "- Ordinary `mclust::Mclust()` does not use NHANES WTMEC2YR, SDMVPSU, or SDMVSTRA. Weighted summaries are sensitivity descriptions after hard classification, not a complex-survey LPA or nationally representative latent-class estimate.",
   "- Gaussian mixtures are sensitive to skewness, outliers, covariance restrictions, initialization, and local solutions. The candidate comparison is not a substitute for replication or substantive validation.",
   "- The three indicators define the profiles and should not be reused as independent external validation variables. Downstream analyses should account for classification uncertainty.",
   "- The data are cross-sectional; profiles are descriptive and do not establish causality or clinical subtypes.",
   "",
   "## Output files",
   "",
-  "The script is `analysis/agent_lpa_analysis.R`. Outputs are `data/derived/analysis_data.csv`, `results/model_selection.csv`, `results/class_sizes.csv`, `results/profile_means_original_scale.csv`, `results/posterior_classification.csv`, `results/analysis_report.md`, `results/session_info.txt`, and the three figures in `figures/`."
+  "The script is `analysis/agent_lpa_analysis.R`. Outputs include `data/derived/analysis_data.csv`, `results/model_selection.csv`, `results/class_sizes.csv`, `results/average_posterior.csv`, `results/external_validation.csv`, `results/weighted_profile_sizes.csv`, `results/bootstrap_stability.csv`, `results/bootstrap_summary.csv`, `results/analysis_report.md`, `results/session_info.txt`, and the professional analysis figures in `figures/`."
 )
 writeLines(report, file.path(results_dir, "analysis_report.md"), useBytes = TRUE)
 

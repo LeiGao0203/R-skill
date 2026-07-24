@@ -86,7 +86,7 @@ example/nhanes-lpa/
 ├── data/derived/   # 合并、筛选和标准化后的分析数据
 ├── analysis/       # 下载和分析脚本
 ├── results/        # 模型选择、剖面均值、分类诊断、session 信息
-├── figures/        # 剖面图
+├── figures/        # 剖面图、模型比较、分类诊断、外部验证和稳定性图
 └── metadata/       # 数据源、变量和下载清单
 ```
 
@@ -96,7 +96,7 @@ example/nhanes-lpa/
 Rscript example/nhanes-lpa/analysis/agent_lpa_analysis.R
 ```
 
-案例使用 BMI、腰围和平均收缩压作为心代谢连续指标；由于 `mclust` 标准接口不直接处理 NHANES 复杂抽样权重，案例把剖面识别标记为未加权样本内探索，并保留 `WTMEC2YR`、`SDMVPSU`、`SDMVSTRA` 供后续调查设计敏感性研究使用。不要将该示例直接解释为美国总体的复杂抽样推断。
+案例使用 BMI、腰围和平均收缩压作为剖面指标，并使用未参与建模的 HbA1c、总胆固醇和 HDL-C 做探索性外部验证；同时提供候选模型比较、平均后验概率矩阵、Bootstrap 稳定性和权重敏感性描述。由于 `mclust` 标准接口不直接处理 NHANES 复杂抽样权重，剖面识别仍是未加权样本内探索，权重结果不能替代复杂抽样 LPA 或全国代表性推断。
 
 ## 医学论文最小报告集
 

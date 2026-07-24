@@ -1,6 +1,6 @@
 ---
-title: "NHANES 2017–2018 潜在剖面分析报告"
-author: "R Medical Statistics Skills / sub-agent workflow"
+title: "NHANES 2017–2018 专业潜在剖面分析报告"
+author: "R Medical Statistics Skills"
 date: "`r format(Sys.Date(), '%Y-%m-%d')`"
 output:
   html_document:
@@ -31,7 +31,7 @@ candidate_paths <- candidate_paths[!is.na(candidate_paths) & nzchar(candidate_pa
 if (!length(candidate_paths)) stop("Cannot resolve the R Markdown input path.")
 rmd_path <- candidate_paths[[1]]
 example_dir <- normalizePath(dirname(rmd_path), mustWork = TRUE)
-repo_root <- normalizePath(file.path(example_dir, "../.."), mustWork = TRUE)
+repo_root <- normalizePath(file.path(example_dir, "../../.."), mustWork = TRUE)
 analysis_script <- file.path(example_dir, "agent_lpa_analysis.R")
 if (isTRUE(params$rerun_analysis)) {
   status <- system2(file.path(R.home("bin"), "Rscript"), analysis_script)
@@ -41,15 +41,20 @@ results_dir <- normalizePath(file.path(example_dir, "..", "results"), mustWork =
 derived_dir <- normalizePath(file.path(example_dir, "..", "data", "derived"), mustWork = TRUE)
 model_selection <- read.csv(file.path(results_dir, "model_selection.csv"), check.names = FALSE)
 class_sizes <- read.csv(file.path(results_dir, "class_sizes.csv"), check.names = FALSE)
+average_posterior <- read.csv(file.path(results_dir, "average_posterior.csv"), check.names = FALSE)
 profile_means <- read.csv(file.path(results_dir, "profile_means_original_scale.csv"), check.names = FALSE)
+external_validation <- read.csv(file.path(results_dir, "external_validation.csv"), check.names = FALSE)
+weighted_profile_sizes <- read.csv(file.path(results_dir, "weighted_profile_sizes.csv"), check.names = FALSE)
+bootstrap_summary <- read.csv(file.path(results_dir, "bootstrap_summary.csv"), check.names = FALSE)
 analysis_data <- read.csv(file.path(derived_dir, "analysis_data.csv"), check.names = FALSE)
+selected_model <- model_selection[model_selection$selected, , drop = FALSE]
 ```
 
 # 研究目的
 
 使用 NHANES 2017–2018 成人体检数据中的 BMI、腰围和平均收缩压，探索是否存在具有不同心代谢指标组合的经验性潜在剖面。
 
-本报告复现子 agent 的独立分析过程。剖面是未加权、样本内的探索性结果，不代表美国总体估计，也不是经过验证的临床亚型。
+本报告复现独立子 agent 的分析过程。剖面由 BMI、腰围和平均收缩压定义；HbA1c、总胆固醇和 HDL-C 仅用于外部验证。剖面是未加权、样本内的探索性结果，不代表美国总体估计，也不是经过验证的临床亚型。
 
 # 数据与样本
 
@@ -72,7 +77,7 @@ profile_means %>%
 
 # 统计方法
 
-对 BMI、腰围和平均收缩压进行 Z 标准化，比较 `G=1–4` 与 `EEI`、`VVI`、`EEE` 三种协方差结构。使用 `mclust` 高斯有限混合模型；其 BIC 按 `2 logLik - p log(n)` 计算，因此数值越大表示相对拟合越好。类别选择同时考虑类别规模、平均最大后验概率和分类不确定性。
+对 BMI、腰围和平均收缩压进行 Z 标准化，比较 `G=1–6` 与 `EEI`、`VVI`、`EEE`、`VVV` 四种协方差结构。使用 `mclust` 高斯有限混合模型；其 BIC 按 `2 logLik - p log(n)` 计算，因此数值越大表示相对拟合越好。类别选择同时考虑类别规模、平均最大后验概率和分类不确定性。
 
 NHANES 权重 `WTMEC2YR`、PSU 和分层变量保留在派生数据中，但普通 `Mclust()` 未使用复杂抽样设计。
 
@@ -86,7 +91,9 @@ model_selection %>%
   knitr::kable(digits = 3, caption = "Candidate model comparison")
 ```
 
-本次分析选择 `G=4, EEE`。选择结果应视为探索性结果；还需要在独立样本、不同缺失处理和调查设计敏感性分析中验证。
+本次分析选择 `G=`r selected_model$G` `r selected_model$model`。选择结果应视为探索性结果；还需要在独立样本、不同缺失处理和调查设计敏感性分析中验证。
+
+![Candidate model comparison across profile counts and covariance structures.](../figures/nhanes_lpa_model_selection.png)
 
 # 剖面规模与分类质量
 
@@ -103,31 +110,57 @@ profile_means %>%
   knitr::kable(digits = 3, caption = "Original-scale hard-class profile means")
 ```
 
+# 平均后验概率
+
+```{r posterior-matrix}
+average_posterior %>%
+  knitr::kable(digits = 3, caption = "Average posterior probability matrix")
+```
+
+![Average posterior probability matrix by hard-assigned profile.](../figures/nhanes_lpa_posterior_heatmap.png)
+
 # 标准化剖面图
 
-```{r profile-figure, echo=FALSE, fig.cap="Standardized model-estimated profile means."}
-posterior <- read.csv(file.path(results_dir, "posterior_classification.csv"), check.names = FALSE)
-indicator_names <- c("BMXBMI", "BMXWAIST", "SBP_MEAN")
-z_data <- scale(analysis_data[indicator_names])
-plot_data <- aggregate(z_data, by = list(profile = posterior$assigned_class), FUN = mean)
-names(plot_data)[-1] <- indicator_names
-plot_long <- reshape(plot_data, varying = indicator_names, v.names = "z_mean",
-                      timevar = "indicator", times = indicator_names,
-                      direction = "long")
-ggplot(plot_long, aes(indicator, z_mean, group = profile, color = factor(profile))) +
-  geom_hline(yintercept = 0, linetype = 2, color = "grey60") +
-  geom_line(linewidth = 1) + geom_point(size = 2) +
-  labs(title = "NHANES 2017–2018 LPA profiles", color = "Profile",
-       y = "Standardized mean", x = NULL) +
-  theme_minimal()
+![Standardized model-estimated profile means.](../figures/nhanes_lpa_profile.png)
+
+# 外部实验室指标验证
+
+HbA1c、总胆固醇和 HDL-C 未参与剖面定义，因此可以作为探索性外部验证指标。这里同时报告硬分类后的原始量表均值、描述性 95% CI 和权重敏感性均值；这些结果不等同于 BCH 或复杂抽样校正的外部变量推断。
+
+```{r external-validation-table}
+external_validation %>%
+  select(profile, label, indicator_label, unit, n_observed, mean, lower_95,
+         upper_95, weighted_mean) %>%
+  knitr::kable(digits = 3, caption = "External laboratory validation")
 ```
+
+![External validation using laboratory indicators not used to define the profiles.](../figures/nhanes_lpa_external_validation.png)
+
+# 权重敏感性描述
+
+```{r weight-sensitivity}
+weighted_profile_sizes %>%
+  knitr::kable(digits = 3, caption = "Unweighted and WTMEC2YR-sensitive profile proportions")
+```
+
+![Unweighted versus weight-sensitivity profile proportions.](../figures/nhanes_lpa_weight_sensitivity.png)
+
+# Bootstrap 稳定性
+
+```{r bootstrap-table}
+bootstrap_summary %>%
+  knitr::kable(digits = 3, caption = "Bootstrap stability summary")
+```
+
+![Bootstrap stability of estimated profile proportions.](../figures/nhanes_lpa_bootstrap_stability.png)
 
 # 结果解释与限制
 
 - 结果识别的是当前样本中的连续指标组合，不应直接命名为疾病亚型。
 - 完整病例会改变目标人群；缺失可能与健康状态或检查行为有关。
-- 普通 `mclust` 未处理 NHANES 复杂抽样权重、PSU 和分层，因此不能作全国代表性推断。
-- 三个定义剖面的指标不应再作为独立外部验证变量；后续协变量或结局分析应传播分类不确定性。
+- 普通 `mclust` 未处理 NHANES 复杂抽样权重、PSU 和分层，因此不能作全国代表性推断；权重结果仅是硬分类后的敏感性描述。
+- 外部实验室指标用于探索性验证，硬分类比较没有使用 BCH 或偏差校正三步法；正式推断需要传播分类不确定性。
+- Bootstrap 只评估当前样本和模型设定下的内部稳定性，不能替代独立样本验证。
 - 横断面数据不支持时间转变或因果解释。
 
 # 可复现入口

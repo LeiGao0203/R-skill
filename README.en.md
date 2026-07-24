@@ -90,13 +90,19 @@ gam_pred <- predict(gam_fit, newdata = gam_grid, se.fit = TRUE)
 
 ### NHANES cardiometabolic profile example
 
-In [`example/nhanes-lpa/`](example/nhanes-lpa/), an independent sub-agent used NHANES 2017–2018 adult BMI, waist circumference, and mean systolic blood pressure to identify empirical cardiometabolic profiles. Of 5,265 MEC-examined adults, 4,754 were complete cases; the selected candidate was `G=4, EEE`, with a smallest class of 5.5% and mean maximum posterior probability of 0.856. This is an unweighted, sample-internal exploration rather than a national estimate or validated clinical subtype. The full process is available in [`nhanes_lpa_report.Rmd`](example/nhanes-lpa/analysis/nhanes_lpa_report.Rmd) and [`nhanes_lpa_report.html`](example/nhanes-lpa/results/nhanes_lpa_report.html).
+In [`example/nhanes-lpa/`](example/nhanes-lpa/), an independent sub-agent used NHANES 2017–2018 adult BMI, waist circumference, and mean systolic blood pressure to identify empirical cardiometabolic profiles, then used HbA1c, total cholesterol, and HDL-C as external validation indicators that were not used to define the profiles. The analysis compares `G=1–6` with `EEI/VVI/EEE/VVV` covariance structures and selected `G=2, VVV`; it also reports classification uncertainty, 50 bootstrap replicates, and NHANES weight-sensitivity descriptions. This remains an unweighted, sample-internal exploration rather than a national estimate or validated clinical subtype. The full process is available in [`nhanes_lpa_report.Rmd`](example/nhanes-lpa/analysis/nhanes_lpa_report.Rmd) and [`nhanes_lpa_report.html`](example/nhanes-lpa/results/nhanes_lpa_report.html).
 
 ![Candidate model comparison](example/nhanes-lpa/figures/nhanes_lpa_model_selection.png)
 
 ![Standardized latent profiles](example/nhanes-lpa/figures/nhanes_lpa_profile.png)
 
 ![Profile sizes and classification results](example/nhanes-lpa/figures/nhanes_lpa_class_sizes.png)
+
+![Average posterior probability matrix](example/nhanes-lpa/figures/nhanes_lpa_posterior_heatmap.png)
+
+![External laboratory validation](example/nhanes-lpa/figures/nhanes_lpa_external_validation.png)
+
+![Bootstrap stability](example/nhanes-lpa/figures/nhanes_lpa_bootstrap_stability.png)
 
 ## Install
 
